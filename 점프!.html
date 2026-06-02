@@ -1,0 +1,359 @@
+```html
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>JUMP & SHOOT ADVENTURE - BALANCED SHIELD</title>
+<style>
+body { margin:0; background:#111; display:flex; justify-content:center; align-items:center; height:100vh; overflow:hidden; font-family:sans-serif; user-select:none; }
+canvas { background:#87CEEB; border:4px solid #fff; box-shadow:0 0 20px rgba(0,0,0,0.5); cursor:crosshair; }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas" width="800" height="450"></canvas>
+<script>
+const canvas = document.getElementById("gameCanvas"), ctx = canvas.getContext("2d");
+const p = { x:50, y:300, w:30, h:40, vx:0, vy:0, speed:5, jump:11.5, gnd:false, sq:1, dance:false, dt:0, coil:false, bullet:0, dir:1, shield:false };
+let camX = 0, stage = 1, clear = false, cpX = 50, cpY = 300, rot = 0;
+
+let hp = 3;
+const maxHp = 3;
+
+let gameState = "menu";
+
+let bullets = [];
+let enemyBullets = [];
+let enemies = [];
+
+// 🎵 Web Audio API 효과음 시스템
+let audioCtx = null;
+function initAudio() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+
+function playCoilSound() {
+initAudio(); if (!audioCtx) return;
+let osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+osc.connect(gain); gain.connect(audioCtx.destination);
+osc.type = "sine"; osc.frequency.setValueAtTime(300, audioCtx.currentTime);
+osc.frequency.exponentialRampToValueAtTime(1200, audioCtx.currentTime + 0.15);
+gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+osc.start(); osc.stop(audioCtx.currentTime + 0.15);
+}
+
+function playItemSound() {
+initAudio(); if (!audioCtx) return;
+let osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+osc.connect(gain); gain.connect(audioCtx.destination);
+osc.type = "triangle"; osc.frequency.setValueAtTime(523.25, audioCtx.currentTime);
+osc.frequency.setValueAtTime(659.25, audioCtx.currentTime + 0.08);
+osc.frequency.setValueAtTime(783.99, audioCtx.currentTime + 0.16);
+gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+osc.start(); osc.stop(audioCtx.currentTime + 0.3);
+}
+
+function playShieldSound() {
+initAudio(); if (!audioCtx) return;
+let osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+osc.connect(gain); gain.connect(audioCtx.destination);
+osc.type = "sine"; osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+osc.frequency.exponentialRampToValueAtTime(1760, audioCtx.currentTime + 0.1);
+gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+osc.start(); osc.stop(audioCtx.currentTime + 0.15);
+}
+
+function playShootSound() {
+initAudio(); if (!audioCtx) return;
+let osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+osc.connect(gain); gain.connect(audioCtx.destination);
+osc.type = "sawtooth"; osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+osc.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.1);
+gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+}
+
+function playEnemyShootSound() {
+initAudio(); if (!audioCtx) return;
+let osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+osc.connect(gain); gain.connect(audioCtx.destination);
+osc.type = "triangle"; osc.frequency.setValueAtTime(600, audioCtx.currentTime);
+osc.frequency.exponentialRampToValueAtTime(200, audioCtx.currentTime + 0.08);
+gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.08);
+osc.start(); osc.stop(audioCtx.currentTime + 0.08);
+}
+
+function playExplodeSound() {
+initAudio(); if (!audioCtx) return;
+let osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+osc.connect(gain); gain.connect(audioCtx.destination);
+osc.type = "square"; osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+osc.frequency.linearRampToValueAtTime(40, audioCtx.currentTime + 0.2);
+gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+osc.start(); osc.stop(audioCtx.currentTime + 0.2);
+}
+
+function playHitSound() {
+initAudio(); if (!audioCtx) return;
+let osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+osc.connect(gain); gain.connect(audioCtx.destination);
+osc.type = "sawtooth"; osc.frequency.setValueAtTime(120, audioCtx.currentTime);
+osc.frequency.linearRampToValueAtTime(60, audioCtx.currentTime + 0.2);
+gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+osc.start(); osc.stop(audioCtx.currentTime + 0.2);
+}
+
+// ⭐ 방어막(sx, sy, sa)을 1~5단계에서 철거하고, 적이 등장하는 6~10단계로 전격 재배치!
+const stages = {
+1: { bg: "#87CEEB", col: "#2ed573", pf: [{x:0,y:380,w:200,h:70,t:"n"},{x:260,y:310,w:100,h:20,t:"n"},{x:420,y:240,w:100,h:20,t:"n"},{x:580,y:240,w:50,h:20,t:"n"},{x:700,y:320,w:120,h:20,t:"c"},{x:880,y:250,w:120,h:20,t:"n"},{x:1060,y:180,w:120,h:20,t:"n"},{x:1250,y:300,w:200,h:150,t:"g"}], ix:615, iy:180, ia:true, gx:0, gy:0, ga:false, sx:0, sy:0, sa:false, em:[] },
+2: { bg: "#4A69BD", col: "#e67e22", pf: [{x:0,y:380,w:150,h:70,t:"n"},{x:220,y:300,w:80,h:20,t:"n"},{x:350,y:300,w:60,h:20,t:"k"},{x:460,y:240,w:80,h:20,t:"n"},{x:600,y:320,w:100,h:20,t:"c"},{x:760,y:250,w:50,h:20,t:"n"},{x:860,y:250,w:50,h:20,t:"k"},{x:960,y:180,w:80,h:20,t:"n"},{x:1100,y:280,w:200,h:150,t:"g"}], ix:490, iy:170, ia:true, gx:0, gy:0, ga:false, sx:0, sy:0, sa:false, em:[] },
+3: { bg: "#1e3799", col: "#f39c12", pf: [{x:0,y:380,w:120,h:70,t:"n"},{x:180,y:320,w:50,h:20,t:"n"},{x:270,y:320,w:40,h:10,t:"k"},{x:360,y:260,w:50,h:20,t:"n"},{x:470,y:200,w:50,h:20,t:"n"},{x:580,y:280,w:100,h:20,t:"c"},{x:730,y:220,w:40,h:20,t:"n"},{x:820,y:220,w:60,h:20,t:"k"},{x:930,y:160,w:40,h:20,t:"n"},{x:1040,y:230,w:40,h:20,t:"n"},{x:1150,y:300,w:200,h:150,t:"g"}], ix:200, iy:250, ia:true, gx:0, gy:0, ga:false, sx:0, sy:0, sa:false, em:[] },
+4: { bg: "#0c2461", col: "#16a085", pf: [{x:0,y:380,w:100,h:70,t:"n"},{x:110,y:330,w:35,h:20,t:"n"},{x:190,y:280,w:30,h:20,t:"k"},{x:270,y:230,w:30,h:20,t:"n"},{x:370,y:290,w:100,h:20,t:"c"},{x:520,y:240,w:40,h:20,t:"n"},{x:600,y:240,w:50,h:20,t:"k"},{x:690,y:180,w:40,h:20,t:"n"},{x:770,y:140,w:30,h:20,t:"n"},{x:840,y:200,w:30,h:20,t:"k"},{x:920,y:260,w:40,h:20,t:"n"},{x:1020,y:300,w:200,h:150,t:"g"}], ix:100, iy:350, ia:true, gx:0, gy:0, ga:false, sx:0, sy:0, sa:false, em:[] },
+5: { bg: "#2c3e50", col: "#2980b9", pf: [{x:0,y:380,w:100,h:70,t:"n"},{x:150,y:310,w:35,h:15,t:"n"},{x:240,y:250,w:35,h:15,t:"k"},{x:330,y:190,w:35,h:15,t:"n"},{x:420,y:260,w:80,h:20,t:"c"},{x:540,y:210,w:30,h:15,t:"n"},{x:610,y:210,w:40,h:15,t:"k"},{x:690,y:150,w:30,h:15,t:"n"},{x:770,y:220,w:30,h:15,t:"n"},{x:850,y:280,w:30,h:15,t:"k"},{x:930,y:220,w:30,h:15,t:"n"},{x:1010,y:160,w:30,h:15,t:"n"},{x:1100,y:280,w:300,h:170,t:"g"}], ix:100, iy:350, ia:true, gx:0, gy:0, ga:false, sx:0, sy:0, sa:false, em:[] },
+// 후반부 6~10단계 적들의 근처로 알맞게 재배치 완료!
+6: { bg: "#b33939", col: "#cd6133", pf: [{x:0,y:380,w:120,h:70,t:"n"},{x:160,y:320,w:80,h:100,t:"n"},{x:300,y:280,w:100,h:20,t:"n"},{x:460,y:240,w:120,h:20,t:"g"}], ix:0, iy:0, ia:false, gx:80, gy:350, ga:true, sx:60, sy:340, sa:true, em:[{x:190,y:285,w:25,h:35}] },
+7: { bg: "#218c74", col: "#33d9b2", pf: [{x:0,y:380,w:100,h:70,t:"n"},{x:160,y:320,w:80,h:20,t:"n"},{x:300,y:260,w:80,h:20,t:"c"},{x:440,y:220,w:80,h:20,t:"n"},{x:580,y:280,w:150,h:150,t:"g"}], ix:0, iy:0, ia:false, gx:60, gy:350, ga:true, sx:270, sy:280, sa:true, em:[{x:190,y:285,w:25,h:35},{x:470,y:185,w:25,h:35}] },
+8: { bg: "#706fd3", col: "#474787", pf: [{x:0,y:380,w:100,h:70,t:"n"},{x:220,y:240,w:80,h:20,t:"n"},{x:360,y:240,w:80,h:20,t:"n"},{x:500,y:300,w:150,h:150,t:"g"}], ix:50, iy:350, ia:true, gx:250, gy:210, ga:true, sx:60, sy:340, sa:true, em:[{x:385,y:205,w:25,h:35}] },
+9: { bg: "#40407a", col: "#aaa69d", pf: [{x:0,y:380,w:100,h:70,t:"n"},{x:160,y:320,w:60,h:20,t:"n"},{x:280,y:260,w:60,h:20,t:"n"},{x:400,y:200,w:60,h:20,t:"n"},{x:520,y:280,w:150,h:150,t:"g"}], ix:0, iy:0, ia:false, gx:60, gy:350, ga:true, sx:180, sy:280, sa:true, em:[{x:175,y:285,w:25,h:35},{x:415,y:165,w:25,h:35}] },
+10: { bg: "#2c2c54", col: "#ffb142", pf: [{x:0,y:380,w:100,h:70,t:"n"},{x:160,y:320,w:80,h:20,t:"n"},{x:300,y:250,w:80,h:20,t:"n"},{x:450,y:300,w:400,h:170,t:"f"}], ix:40, iy:350, ia:true, gx:60, gy:350, ga:true, sx:30, sy:340, sa:true, em:[{x:190,y:285,w:25,h:35},{x:325,y:215,w:25,h:35}] }
+};
+
+function initStageEnemies() {
+enemies = [];
+if (stages[stage] && stages[stage].em) {
+stages[stage].em.forEach(e => {
+enemies.push({ ...e, alive: true, shootTimer: 60 });
+});
+}
+}
+
+const keys = { left: false, right: false };
+
+function startGame() {
+gameState = "play";
+hp = maxHp;
+stage = 1; cpX = 50; cpY = 300; p.x = 50; p.y = 300; camX = 0; clear = false; p.bullet = 0; p.coil = false; p.jump = 11.5; p.shield = false;
+bullets = []; enemyBullets = [];
+initStageEnemies();
+playItemSound();
+}
+
+function takeDamage() {
+hp--;
+playHitSound();
+if (hp <= 0) {
+if (stage > 1) stage--;
+hp = maxHp;
+cpX = 50; cpY = 300; p.x = 50; p.y = 300; camX = 0;
+p.coil = false; p.jump = 11.5; p.bullet = 0; p.shield = false;
+bullets = []; enemyBullets = [];
+const s = stages[stage];
+if(s.ix !== 0 && s.ix) s.ia = true;
+if(s.gx !== 0 && s.gx) s.ga = true;
+if(s.sx !== 0 && s.sx) s.sa = true;
+initStageEnemies();
+} else {
+p.x = cpX; p.y = cpY; p.vx = 0; p.vy = 0; p.dance = false; p.coil = false; p.jump = 11.5; p.bullet = 0; p.shield = false;
+bullets = []; enemyBullets = [];
+const s = stages[stage];
+if(s.ix !== 0 && s.ix) s.ia = true;
+if(s.gx !== 0 && s.gx) s.ga = true;
+if(s.sx !== 0 && s.sx) s.sa = true;
+initStageEnemies();
+}
+}
+
+function update() {
+if (gameState === "menu") return;
+if (clear) return;
+if (enemies.length === 0 && stages[stage].em.length > 0 && stages[stage].em.some(e => !e.hasOwnProperty('checked'))) {
+initStageEnemies();
+stages[stage].em.forEach(e => e.checked = true);
+}
+
+if (p.dance) { p.vx = 0; p.dt += 0.25; p.sq = 1 + Math.sin(p.dt) * 0.25; }
+else { p.vx = keys.left ? -p.speed : (keys.right ? p.speed : 0); p.sq += (1 - p.sq) * 0.2; }
+if (p.vx > 0) p.dir = 1;
+if (p.vx < 0) p.dir = -1;
+
+p.vy += 0.65; p.x += p.vx; p.y += p.vy; p.gnd = false;
+const s = stages[stage];
+s.pf.forEach(obj => {
+if (p.x < obj.x + obj.w && p.x + p.w > obj.x && p.y < obj.y + obj.h && p.y + p.h > obj.y) {
+if (obj.t === "k") { takeDamage(); return; }
+if (p.vy > 0 && p.y + p.h - p.vy <= obj.y) {
+p.y = obj.y - p.h; p.vy = 0; p.gnd = true;
+if (obj.t === "c" && cpX !== obj.x + obj.w/2) { cpX = obj.x + obj.w/2; cpY = p.y; }
+else if (obj.t === "g") { stage++; hp = maxHp; cpX = 50; cpY = 300; p.x = 50; p.y = 300; camX = 0; p.coil = false; p.jump = 11.5; p.bullet = 0; p.shield = false; bullets = []; enemyBullets = []; initStageEnemies(); playItemSound(); }
+else if (obj.t === "f") { clear = true; }
+}
+}
+});
+
+enemies.forEach(e => {
+if (!e.alive) return;
+if (p.x < e.x + e.w && p.x + p.w > e.x && p.y < e.y + e.h && p.y + p.h > e.y) {
+takeDamage();
+}
+e.shootTimer++;
+if (e.shootTimer >= 180) {
+e.shootTimer = 0;
+let edir = (p.x + p.w/2 < e.x + e.w/2) ? -1 : 1;
+enemyBullets.push({ x: e.x + e.w / 2, y: e.y + e.h / 2, vx: edir * 4.5 });
+playEnemyShootSound();
+}
+});
+
+for (let i = bullets.length - 1; i >= 0; i--) {
+let b = bullets[i]; b.x += b.vx;
+if (Math.abs(b.x - p.x) > 900) { bullets.splice(i, 1); continue; }
+enemies.forEach(e => {
+if (e.alive && b.x > e.x && b.x < e.x + e.w && b.y > e.y && b.y < e.y + e.h) {
+e.alive = false; bullets.splice(i, 1); playExplodeSound();
+}
+});
+}
+
+for (let i = enemyBullets.length - 1; i >= 0; i--) {
+let eb = enemyBullets[i]; eb.x += eb.vx;
+if (Math.abs(eb.x - (p.x + camX)/2) > 1000) { enemyBullets.splice(i, 1); continue; }
+
+if (eb.x > p.x && eb.x < p.x + p.w && eb.y > p.y && eb.y < p.y + p.h) {
+enemyBullets.splice(i, 1);
+if (p.shield) {
+p.shield = false;
+playShieldSound();
+} else {
+takeDamage();
+}
+break;
+}
+}
+rot += 0.05;
+if (s.ia && p.x < s.ix + 20 && p.x + p.w > s.ix && p.y < s.iy + 20 && p.y + p.h > s.iy) { s.ia = false; p.coil = true; p.jump = 16.5; playCoilSound(); }
+if (s.ga && p.x < s.gx + 25 && p.x + p.w > s.gx && p.y < s.gy + 25 && p.y + p.h > s.gy) { s.ga = false; p.bullet = s.em.length; playItemSound(); }
+if (s.sa && p.x < s.sx + 22 && p.x + p.w > s.sx && p.y < s.sy + 22 && p.y + p.h > s.sy) { s.sa = false; p.shield = true; playShieldSound(); }
+
+camX += (p.x - canvas.width / 4 - camX) * 0.1; if (camX < 0) camX = 0;
+if (p.y > canvas.height) takeDamage();
+}
+
+function draw() {
+ctx.clearRect(0, 0, canvas.width, canvas.height);
+if (gameState === "menu") {
+ctx.fillStyle = "#1e272e"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+ctx.fillStyle = "#ffdd59"; ctx.font = "bold 36px sans-serif"; ctx.textAlign = "center";
+ctx.fillText("🟪 JUMP & SHOOT ADVENTURE 🔫", canvas.width / 2, 60);
+ctx.fillStyle = "rgba(255,255,255,0.06)"; ctx.fillRect(40, 105, 340, 230);
+ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.strokeRect(40, 105, 340, 230);
+ctx.fillStyle = "#00d2d3"; ctx.font = "bold 18px sans-serif"; ctx.textAlign = "left";
+ctx.fillText("🎮 [ CONTROLS ]", 60, 135);
+ctx.font = "15px sans-serif"; ctx.fillStyle = "#fff";
+ctx.fillText("• A / D : 왼쪽 / 오른쪽 이동", 70, 170);
+ctx.fillText("• SPACE : 점프", 70, 210);
+ctx.fillText("• MOUSE CLICK : 총 발사 (6단계~)", 70, 250);
+ctx.fillText("• E : 신나는 댄스 타임 🕺", 70, 290);
+ctx.fillStyle = "rgba(255,255,255,0.06)"; ctx.fillRect(420, 105, 340, 230);
+ctx.strokeRect(420, 105, 340, 230);
+ctx.fillStyle = "#ff9f43"; ctx.font = "bold 18px sans-serif";
+ctx.fillText("📦 [ OBJECT & HP GUIDE ]", 440, 135);
+ctx.font = "13px sans-serif";
+ctx.fillStyle = "#2ed573"; ctx.fillRect(445, 155, 14, 14); ctx.fillStyle = "#fff"; ctx.fillText("기본 땅 : 안전하게 다닐 수 있는 발판", 468, 167);
+ctx.fillStyle = "#f1c40f"; ctx.fillRect(445, 180, 14, 14); ctx.fillStyle = "#fff"; ctx.fillText("노란 땅 : 리스폰용 세이브 체크포인트", 468, 192);
+ctx.fillStyle = "#9b59b6"; ctx.fillRect(445, 205, 14, 14); ctx.fillStyle = "#fff"; ctx.fillText("보라 땅 : 다음 스테이지 골인 포탈", 468, 217);
+ctx.fillStyle = "#ff4d4d"; ctx.fillRect(445, 230, 14, 14); ctx.fillStyle = "#fff"; ctx.fillText("빨간 땅 : 닿으면 피가 깎이는 위험 가시", 468, 242);
+ctx.fillStyle = "#4cd137"; ctx.fillRect(445, 255, 14, 14); ctx.fillStyle = "#fff"; ctx.fillText("초록 S : 적 총알을 1회 차단하는 방어막", 468, 267);
+ctx.fillStyle = "#8c5333"; ctx.fillRect(445, 280, 14, 14); ctx.fillStyle = "#fff"; ctx.fillText("갈색 G : 파란 적 처치용 총알 충전 아이템", 468, 292);
+ctx.fillStyle = "#ff4757"; ctx.font = "bold 13px sans-serif";
+ctx.fillText("❤️ 체력 : 0HP 시 '전 스테이지' 이동 (🛡️방어막 기믹 활성화)", 445, 320);
+ctx.fillStyle = Math.floor(Date.now() / 400) % 2 === 0 ? "#ffdd59" : "#fff";
+ctx.font = "bold 20px sans-serif"; ctx.textAlign = "center";
+ctx.fillText("클릭하거나 [ENTER]를 눌러 게임 시작!", canvas.width / 2, 395);
+ctx.textAlign = "left";
+return;
+}
+
+const s = stages[stage]; ctx.fillStyle = s.bg; ctx.fillRect(0, 0, canvas.width, canvas.height);
+ctx.save(); ctx.translate(-camX, 0);
+s.pf.forEach(obj => {
+ctx.fillStyle = obj.t === "c" ? "#f1c40f" : (obj.t === "g" || obj.t === "f" ? "#9b59b6" : (obj.t === "k" ? "#ff4d4d" : s.col));
+ctx.fillRect(obj.x, obj.y, obj.w, obj.h);
+});
+if (s.ia) { ctx.fillStyle = "#0984e3"; ctx.beginPath(); ctx.arc(s.ix + 10, s.iy + 10 + Math.sin(rot) * 4, 10, 0, Math.PI * 2); ctx.fill(); }
+if (s.ga) { ctx.fillStyle = "#8c5333"; ctx.fillRect(s.gx, s.gy + Math.sin(rot) * 3, 22, 22); ctx.fillStyle = "#fff"; ctx.font = "bold 12px sans-serif"; ctx.fillText("G", s.gx+6, s.gy+16 + Math.sin(rot) * 3); }
+if (s.sa) { ctx.fillStyle = "#4cd137"; ctx.fillRect(s.sx, s.sy + Math.sin(rot) * 4, 22, 22); ctx.fillStyle = "#fff"; ctx.font = "bold 12px sans-serif"; ctx.fillText("S", s.sx+6, s.sy+16 + Math.sin(rot) * 4); }
+
+bullets.forEach(b => { ctx.fillStyle = "#8c5333"; ctx.beginPath(); ctx.arc(b.x, b.y, 8, 0, Math.PI * 2); ctx.fill(); });
+enemyBullets.forEach(eb => { ctx.fillStyle = "#ff4d4d"; ctx.beginPath(); ctx.arc(eb.x, eb.y, 6, 0, Math.PI * 2); ctx.fill(); });
+
+enemies.forEach(e => {
+if (e.alive) {
+ctx.fillStyle = "#2980b9"; ctx.fillRect(e.x, e.y, e.w, e.h);
+ctx.fillStyle = "#fff"; ctx.fillRect(e.x + 4, e.y + 6, 6, 6); ctx.fillRect(e.x + 14, e.y + 6, 6, 6);
+ctx.fillStyle = "#000"; ctx.fillRect(e.x + 6, e.y + 8, 3, 3); ctx.fillRect(e.x + 14, e.y + 8, 3, 3);
+}
+});
+
+ctx.save(); ctx.translate(p.x + p.w / 2, p.y + p.h); ctx.scale(2 - p.sq, p.sq);
+ctx.fillStyle = p.dance ? "#e74c3c" : (p.coil ? "#00cec9" : "#ff4757"); ctx.fillRect(-p.w / 2, -p.h, p.w, p.h);
+ctx.fillStyle = "#fff"; ctx.fillRect(p.dir === -1 ? -12 : 4, -32, 8, 8); ctx.fillStyle = "#000"; ctx.fillRect(p.dir === -1 ? -14 : 8, -30, 4, 4);
+ctx.restore();
+
+if (p.shield) {
+ctx.strokeStyle = "rgba(76, 209, 55, 0.8)";
+ctx.lineWidth = 3;
+ctx.beginPath();
+ctx.arc(p.x + p.w/2, p.y + p.h/2, 32, 0, Math.PI * 2);
+ctx.stroke();
+ctx.fillStyle = "rgba(76, 209, 55, 0.3)";
+ctx.beginPath();
+ctx.arc(p.x + p.w/2 + Math.cos(rot * 2) * 32, p.y + p.h/2 + Math.sin(rot * 2) * 32, 5, 0, Math.PI*2);
+ctx.fill();
+}
+ctx.restore();
+ctx.fillStyle = "white"; ctx.font = "bold 20px sans-serif"; ctx.fillText("STAGE: " + stage + " / 10", 20, 40);
+if(p.coil) { ctx.fillStyle = "#00cec9"; ctx.fillText("⚡ COIL ACTIVE (SUPER JUMP!)", 20, 70); }
+if(p.shield) { ctx.fillStyle = "#4cd137"; ctx.fillText("🛡️ SHIELD ACTIVE (적 총알 1회 완전 무력화!)", 20, p.coil ? 100 : 70); }
+if(p.bullet > 0) { ctx.fillStyle = "#8c5333"; ctx.fillText("🔋 BULLET: " + p.bullet, 20, (p.coil && p.shield) ? 130 : ((p.coil || p.shield) ? 100 : 70)); }
+ctx.fillStyle = "white"; ctx.font = "bold 18px sans-serif"; ctx.fillText("HP: ", 630, 38);
+for(let i=0; i<maxHp; i++) {
+ctx.fillStyle = (i < hp) ? "#ff4757" : "#718093"; ctx.fillRect(670 + (i * 24), 22, 18, 18);
+}
+
+if (clear) { ctx.fillStyle = "rgba(0,0,0,0.85)"; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.fillStyle = "#f1c40f"; ctx.font = "bold 40px sans-serif"; ctx.fillText("🏆 10 STAGE ALL CLEAR! 🏆", canvas.width / 2 - 220, canvas.height / 2); }
+}
+
+function loop() { update(); draw(); requestAnimationFrame(loop); }
+
+window.addEventListener("mousedown", (e) => {
+if (gameState === "menu") { startGame(); return; }
+if (clear || p.bullet <= 0) return;
+if (e.button === 0) {
+p.bullet--;
+bullets.push({ x: p.x + p.w / 2, y: p.y + p.h / 2, vx: p.dir * 8 });
+playShootSound();
+}
+});
+
+window.addEventListener("keydown", (e) => {
+if (gameState === "menu") { if (e.key === "Enter") startGame(); return; }
+if (clear) return;
+if (e.key === "a" || e.key === "A") { keys.left = true; p.dance = false; }
+if (e.key === "d" || e.key === "D") { keys.right = true; p.dance = false; }
+if (e.key === " " && p.gnd) { p.vy = -p.jump; p.gnd = false; p.sq = 1.4; p.dance = false; }
+if (e.key === "e" || e.key === "E") { if (p.gnd) { p.dance = !p.dance; p.dt = 0; } }
+});
+window.addEventListener("keyup", (e) => {
+if (e.key === "a" || e.key === "A") keys.left = false;
+if (e.key === "d" || e.key === "D") keys.right = false;
+});
+loop();
+</script>
+</body>
+</html>
+
+```
